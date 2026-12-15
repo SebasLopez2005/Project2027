@@ -1,4 +1,4 @@
-// Project 2027 v6.2 — Health nutrition and body sync / v5 — nutrition, academics, performance, physique, training
+// Project 2027 v6.3 — Polar workouts, sleep and recovery / Health sync — nutrition, academics, performance, physique, training
 async function main() {
   const fm = FileManager.local();
   const path = fm.joinPath(fm.documentsDirectory(), 'project2027-data.json');
@@ -23,6 +23,61 @@ async function main() {
   function upcoming(){return courses.flatMap(c=>db.classes[c.id].tasks.concat(canvasTasks(c.id).filter(t=>t.due>=day())).filter(t=>!t.done).map(t=>({...t,course:c}))).sort((a,b)=>(a.due||'9999').localeCompare(b.due||'9999'));}
   const save = () => fm.writeString(path,JSON.stringify(db));
   const day = (d = new Date()) => d.getFullYear()+'-'+('0'+(d.getMonth()+1)).slice(-2)+'-'+('0'+d.getDate()).slice(-2);
+
+  const polarPath=fm.joinPath(fm.documentsDirectory(),'project2027-polar-cache.json');
+  const polarKey='project2027_polar_token';
+  let polar={workouts:[],nights:[],recharges:[],updated:{},errors:{}};
+  try {if(fm.fileExists(polarPath)) polar=Object.assign(polar,JSON.parse(fm.readString(polarPath)));} catch(e){}
+  const num=v=>v==null||v===''?null:Number.isFinite(Number(v))?Number(v):null;
+  const duration=v=>{const m=/^PT(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?$/.exec(String(v));return m?Number(m[1]||0)*3600+Number(m[2]||0)*60+Number(m[3]||0):null;};
+  const fmtDuration=v=>v==null?'—':Math.floor(v/3600)+'h '+Math.floor(v%3600/60)+'m';
+  function normalizePolar(key,x){
+    if(key==='workouts'){
+      const date=String(x.start_time||'').slice(0,10);if(!x.id||!/^\d{4}-\d{2}-\d{2}$/.test(date))return null;
+      return {id:String(x.id),date,name:String(x.detailed_sport_info||x.sport||'Workout'),seconds:duration(x.duration),calories:num(x.calories),heartRate:num(x.heart_rate&&x.heart_rate.average)};
+    }
+    const date=String(x.date||'');if(!/^\d{4}-\d{2}-\d{2}$/.test(date))return null;
+    if(key==='nights'){
+      const stages=[x.light_sleep,x.deep_sleep,x.rem_sleep].map(num);
+      const seconds=stages.every(v=>v!=null&&v>=0)?stages.reduce((a,b)=>a+b,0):null;
+      return {date,seconds,score:num(x.sleep_score),light:stages[0],deep:stages[1],rem:stages[2],awake:num(x.total_interruption_duration),start:x.sleep_start_time,end:x.sleep_end_time};
+    }
+    return {date,hrv:num(x.heart_rate_variability_avg),heartRate:num(x.heart_rate_avg),status:num(x.nightly_recharge_status),ans:num(x.ans_charge)};
+  }
+  async function syncPolar(force=false){
+    if(!Keychain.contains(polarKey))return;
+    const specs=[['workouts','/exercises'],['nights','/users/sleep'],['recharges','/users/nightly-recharge']];
+    const due=specs.filter(([k])=>force||Date.now()-(polar.updated[k]||0)>30*60*1000);
+    if(!due.length)return;
+    await Promise.all(due.map(async ([k,url])=>{
+      try{
+        const req=new Request('https://www.polaraccesslink.com/v3'+url);req.timeoutInterval=10;req.headers={Authorization:'Bearer '+Keychain.get(polarKey),Accept:'application/json'};
+        const raw=await req.loadString(),status=req.response.statusCode;
+        if(status!==200&&status!==204)throw Error('HTTP '+status);
+        const data=status===204?[]:JSON.parse(raw);const rows=Array.isArray(data)?data:data&&data[k];
+        if(!Array.isArray(rows))throw Error('Unexpected response');
+        const id=x=>k==='workouts'?x.id:x.date;
+        const map=new Map(polar[k].map(x=>[id(x),x]));
+        for(const x of rows){const r=normalizePolar(k,x);if(r)map.set(id(r),r);}
+        polar[k]=Array.from(map.values()).sort((a,b)=>a.date.localeCompare(b.date));delete polar.errors[k];
+      }catch(e){polar.errors[k]=String(e);}
+      polar.updated[k]=Date.now();
+    }));
+    fm.writeString(polarPath,JSON.stringify(polar));
+  }
+  function trainingDays(dates){
+    const sessions=db.workouts.concat(polar.workouts.filter(x=>x.seconds>=300&&!/WALK|HIK|STROLL/i.test(x.name)));
+    return Array.from(new Set(sessions.filter(x=>dates.includes(x.date)).map(x=>x.date)));
+  }
+  function recoveryWidget(w,width){
+    const night=polar.nights.filter(x=>x.date<=day()).slice(-1)[0];
+    const rec=night?polar.recharges.find(x=>x.date===night.date):null;
+    w.addSpacer(3);header(w,'SLEEP / RECOVERY',night?night.date.slice(5):'NO DATA');
+    const row=w.addStack();row.layoutHorizontally();
+    for(const [label,value] of [['SLEEP',night?fmtDuration(night.seconds):'—'],['SCORE',night&&night.score!=null?String(night.score):'—'],['HRV',rec&&rec.hrv!=null?Math.round(rec.hrv)+' ms':'—']]){const c=row.addStack();c.layoutVertically();text(c,label,9,silver,true);text(c,value,17,white,true);if(label!=='HRV')row.addSpacer();}
+    if(night&&night.seconds>0){const ctx=new DrawContext();ctx.size=new Size(width,5);ctx.opaque=false;ctx.respectScreenScale=true;const stages=[[night.awake,'#555555'],[night.deep,'#ffffff'],[night.light,'#999999'],[night.rem,'#cccccc']];const total=stages.reduce((a,x)=>a+(x[0]||0),0);let left=0;for(const [v,c] of stages){const span=width*(v||0)/total;ctx.setFillColor(new Color(c));ctx.fillRect(new Rect(left,0,span,5));left+=span;}const img=w.addImage(ctx.getImage());img.imageSize=new Size(width,5);text(w,'AWAKE / DEEP / LIGHT / REM',8,silver);}
+    if(Object.keys(polar.errors).length)text(w,'POLAR OFFLINE / CACHED DATA',8,silver);
+  }
 
   const canvasKey='project2027.canvas.feed';
   const cachePath=fm.joinPath(fm.documentsDirectory(),'project2027-canvas-cache.json');
@@ -111,10 +166,10 @@ async function main() {
       header(w,'UP NEXT','');const next=upcoming();for(const t of next.slice(0,3))pair(w,t.name,(t.due?t.due.slice(5):'—')+' / '+t.course.id,10);if(!next.length)text(w,'No upcoming assignments',11,silver);
       w.addSpacer();header(w,'GPA '+Number(db.academic.gpa).toFixed(3),syncFailed?'CANVAS OFFLINE':cache.updated?'CANVAS '+new Date(cache.updated).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'NOT SYNCED');
     }else if(mode==='performance'){
-      const list=db.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)||String(a.measurementDate||'').localeCompare(String(b.measurementDate||'')));const latest=list[list.length-1];const monday=new Date();monday.setDate(monday.getDate()-(monday.getDay()+6)%7);const dates=Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(d.getDate()+i);return day(d);});const sessions=db.workouts.filter(x=>dates.includes(x.date));
+      const list=db.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)||String(a.measurementDate||'').localeCompare(String(b.measurementDate||'')));const latest=list[list.length-1];const monday=new Date();monday.setDate(monday.getDate()-(monday.getDay()+6)%7);const dates=Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(d.getDate()+i);return day(d);});const sessions=trainingDays(dates);
       header(w,'03 / PROJECT 66','PERFORMANCE');text(w,latest?Number(latest.weight).toFixed(1)+' kg':'— kg',30,white,true);text(w,'TARGET '+g.weight+' KG'+(latest?' / '+Math.max(0,latest.weight-g.weight).toFixed(1)+' kg to go':''),10,green,true);
-      if(family==='large'){w.addSpacer(6);text(w,'WEIGHT HISTORY / LAST 30 ENTRIES',9,silver,true);trend(w,list.slice(-30),width,64);if(list.length<2)text(w,'Log two weigh-ins to see a trend',10,silver);w.addSpacer(5);pair(w,'Fat mass',latest&&latest.bodyFat!=null?(latest.weight*latest.bodyFat/100).toFixed(1)+' kg':'—');pair(w,'Lean mass',latest&&latest.leanMass!=null?Number(latest.leanMass).toFixed(1)+' kg':'—');pair(w,'Body fat',latest&&latest.bodyFat!=null?latest.bodyFat+'%':'—');w.addSpacer(5);}
-      header(w,'WEEKLY TRAINING',sessions.length+' / '+g.workouts);bar(w,sessions.length/g.workouts,width);const row=w.addStack();row.layoutHorizontally();for(let i=0;i<7;i++){const col=row.addStack();col.layoutVertically();col.centerAlignContent();text(col,'MTWTFSS'[i],9,silver,true);text(col,sessions.some(x=>x.date===dates[i])?'●':'○',15,sessions.some(x=>x.date===dates[i])?green:silver);if(i<6)row.addSpacer();}w.addSpacer();if(family==='large')text(w,'DISCIPLINE OVER MOTIVATION.',9,silver,true);
+      if(family==='large'){w.addSpacer(6);text(w,'WEIGHT HISTORY / LAST 30 ENTRIES',9,silver,true);trend(w,list.slice(-30),width,44);if(list.length<2)text(w,'Log two weigh-ins to see a trend',10,silver);w.addSpacer(5);pair(w,'Fat mass',latest&&latest.bodyFat!=null?(latest.weight*latest.bodyFat/100).toFixed(1)+' kg':'—');pair(w,'Lean mass',latest&&latest.leanMass!=null?Number(latest.leanMass).toFixed(1)+' kg':'—');pair(w,'Body fat',latest&&latest.bodyFat!=null?latest.bodyFat+'%':'—');w.addSpacer(5);}
+      header(w,'WEEKLY TRAINING',sessions.length+' / '+g.workouts);bar(w,sessions.length/g.workouts,width);const row=w.addStack();row.layoutHorizontally();for(let i=0;i<7;i++){const col=row.addStack();col.layoutVertically();col.centerAlignContent();text(col,'MTWTFSS'[i],9,silver,true);text(col,sessions.includes(dates[i])?'●':'○',15,sessions.includes(dates[i])?green:silver);if(i<6)row.addSpacer();}if(family==='large')recoveryWidget(w,width);w.addSpacer();
     } else if(mode==='physique') {
       text(w,'02 / PHYSIQUE',10,silver,true);w.addSpacer();
       const list=db.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)||String(a.measurementDate||'').localeCompare(String(b.measurementDate||'')));const x=list[list.length-1];
@@ -122,10 +177,10 @@ async function main() {
       if(x){const start=list[0].weight;bar(w,start>g.weight?(start-x.weight)/(start-g.weight):0,width);text(w,x.bodyFat!=null?x.bodyFat+'% fat':Math.max(0,x.weight-g.weight).toFixed(1)+' kg to goal',11,green);if(x.leanMass!=null)text(w,x.leanMass+' kg lean',10,silver);}
       else text(w,'Tap to log weight',11,green);w.addSpacer();
     } else if(mode==='training') {
-      text(w,'04 / TRAINING',10,silver,true);w.addSpacer();const monday=new Date();monday.setDate(monday.getDate()-(monday.getDay()+6)%7);const dates=[];for(let i=0;i<7;i++){const d=new Date(monday);d.setDate(d.getDate()+i);dates.push(day(d));}const sessions=db.workouts.filter(x=>dates.includes(x.date));
+      text(w,'04 / TRAINING',10,silver,true);w.addSpacer();const monday=new Date();monday.setDate(monday.getDate()-(monday.getDay()+6)%7);const dates=[];for(let i=0;i<7;i++){const d=new Date(monday);d.setDate(d.getDate()+i);dates.push(day(d));}const sessions=trainingDays(dates);
       text(w,sessions.length+' / '+g.workouts+' workouts',25,white,true);bar(w,sessions.length/g.workouts,width);w.addSpacer(4);
-      const row=w.addStack();row.layoutHorizontally();for(let i=0;i<7;i++){text(row,'MTWTFSS'[i],12,sessions.some(x=>x.date===dates[i])?green:silver,true);if(i<6)row.addSpacer(12);}
-      text(w,sessions.length?'Last: '+sessions[sessions.length-1].name:'Discipline over motivation.',11,silver);w.addSpacer();
+      const row=w.addStack();row.layoutHorizontally();for(let i=0;i<7;i++){text(row,'MTWTFSS'[i],12,sessions.includes(dates[i])?green:silver,true);if(i<6)row.addSpacer(12);}
+      text(w,sessions.length?'Last: '+sessions[sessions.length-1]:'Discipline over motivation.',11,silver);w.addSpacer();
     } else throw new Error('Unknown widget parameter: '+mode);
     return w;
   }
@@ -143,9 +198,9 @@ async function main() {
       if(k===5){const v=await fields('Official GPA',['GPA','Completed credits'],[db.academic.gpa,db.academic.credits]);if(v)commit({type:'academic',gpa:v[0],credits:v[1]});}
     }
   }
-  if(args.shortcutParameter!=null){commit(args.shortcutParameter);Script.setShortcutOutput('Saved');return;}
-  if(config.runsInWidget){if(String(args.widgetParameter||'').trim().toLowerCase()==='academics')await syncCanvas();Script.setWidget(widget(String(args.widgetParameter||'nutrition').trim().toLowerCase(),config.widgetFamily));return;}
-  const items=['Log meal','Log weigh-in','Log workout','Manage classes','Edit targets','Import JSON from clipboard','Today’s meals','Undo last entry','Copy data backup','Preview widgets','Canvas calendar sync'];
+  if(args.shortcutParameter!=null){if(args.shortcutParameter==='polarSync'||(args.shortcutParameter&&args.shortcutParameter.type==='polarSync')){await syncPolar(true);Script.setShortcutOutput(Object.keys(polar.errors).length?'Polar partial sync':'Polar synced');return;}commit(args.shortcutParameter);Script.setShortcutOutput('Saved');return;}
+  if(config.runsInWidget){const mode=String(args.widgetParameter||'nutrition').trim().toLowerCase();if(mode==='performance'||mode==='training')await syncPolar();if(mode==='academics')await syncCanvas();Script.setWidget(widget(String(args.widgetParameter||'nutrition').trim().toLowerCase(),config.widgetFamily));return;}
+  const items=['Log meal','Log weigh-in','Log workout','Manage classes','Edit targets','Import JSON from clipboard','Today’s meals','Undo last entry','Copy data backup','Preview widgets','Canvas calendar sync','Polar sync'];
   const i=await choose('PROJECT / 2027',items);let v;
   if(i===0){v=await fields('Meal',['Name','Calories','Protein g','Carbs g','Fat g'],[]);if(v)commit({type:'meal',name:v[0],calories:v[1],protein:v[2],carbs:v[3],fat:v[4]});}
   if(i===1){v=await fields('Weigh-in',['Weight kg','Body fat % (optional)','Lean mass kg (optional)'],[]);if(v)commit({type:'weight',weight:v[0],bodyFat:v[1],leanMass:v[2]});}
@@ -157,7 +212,8 @@ async function main() {
   if(i===7){const j=await choose('Remove last entry',['Meal','Weigh-in','Workout']);if(j>=0){db[['meals','weights','workouts'][j]].pop();save();}}
   if(i===8){Pasteboard.copyString(JSON.stringify(db,null,2));await message('Copied','Data backup copied.');}
   if(i===10)await canvasMenu();
-  if(i===9){await syncCanvas();const modes=['nutrition','academics','performance','physique','training','schedule'];const j=await choose('Preview',modes);if(j>=0){const family=(j===1||j===2)?'large':j===3?'small':'medium';const w=widget(modes[j],family);if(family==='large')await w.presentLarge();else if(family==='small')await w.presentSmall();else await w.presentMedium();}}
+  if(i===11){if(!Keychain.contains(polarKey)){await message('Polar','Run Polar Setup first.');return;}await syncPolar(true);await message('Polar sync',polar.workouts.length+' workouts / '+polar.nights.length+' nights / '+polar.recharges.length+' recovery records'+(Object.keys(polar.errors).length?'\n'+JSON.stringify(polar.errors):''));}
+  if(i===9){await syncCanvas();const modes=['nutrition','academics','performance','physique','training','schedule'];const j=await choose('Preview',modes);if(j>=0){if(j===2||j===4)await syncPolar();const family=(j===1||j===2)?'large':j===3?'small':'medium';const w=widget(modes[j],family);if(family==='large')await w.presentLarge();else if(family==='small')await w.presentSmall();else await w.presentMedium();}}
 }
 try {await main();} catch(e) {
   const detail=String(e);
