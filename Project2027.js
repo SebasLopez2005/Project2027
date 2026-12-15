@@ -1,4 +1,4 @@
-// Project 2027 v6.1 — Health nutrition sync (phase 1) / v5 — nutrition, academics, performance, physique, training
+// Project 2027 v6.2 — Health nutrition and body sync / v5 — nutrition, academics, performance, physique, training
 async function main() {
   const fm = FileManager.local();
   const path = fm.joinPath(fm.documentsDirectory(), 'project2027-data.json');
@@ -63,36 +63,19 @@ async function main() {
     const date=x.date||day();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Date must be YYYY-MM-DD');
     if(x.type==='healthNutrition') {const r={};for(const k of ['calories','protein','carbs','fat'])r[k]=number(x[k],k);db.healthNutrition=db.healthNutrition||{};db.healthNutrition[date]={...r,updated:Date.now()};}
-    else if(x.type==='meal') 
     else if(x.type==='healthBody') {
+      if (typeof x.measurementDate !== 'string' || !/^\d{4}-\d{2}-\d{2}T/.test(x.measurementDate)) throw Error('Invalid measurement date');
       const measured = new Date(x.measurementDate);
-      if (!Number.isFinite(measured.getTime()))
-        throw Error('Invalid measurement date');
-
+      if (!Number.isFinite(measured.getTime())) throw Error('Invalid measurement date');
       const timestamp = measured.toISOString();
-      const r = {
-        date: day(measured),
-        measurementDate: timestamp,
-        source: 'Apple Health',
-        weight: number(x.weight, 'weight', 1, 500)
-      };
-
-      if (x.bodyFat != null && x.bodyFat !== '')
-        r.bodyFat = number(x.bodyFat, 'bodyFat', 0, 100);
-
-      if (x.leanMass != null && x.leanMass !== '')
-        r.leanMass = number(x.leanMass, 'leanMass', 0, 500);
-
-      const i = db.weights.findIndex(
-        w => w.measurementDate === timestamp
-      );
-
-      if (i >= 0)
-        db.weights[i] = {...db.weights[i], ...r};
-      else
-        db.weights.push(r);
+      const r = {date:day(measured),measurementDate:timestamp,source:'Apple Health',weight:number(x.weight,'weight',1,500)};
+      if(x.bodyFat!=null && x.bodyFat!=='') r.bodyFat=number(x.bodyFat,'bodyFat',0,100);
+      if(x.leanMass!=null && x.leanMass!=='') r.leanMass=number(x.leanMass,'leanMass',0,500);
+      const i=db.weights.findIndex(w=>w.measurementDate===timestamp);
+      if(i>=0) db.weights[i]={...db.weights[i],...r};
+      else db.weights.push(r);
     }
-db.meals.push({date,name:String(x.name||'Meal'),calories:number(x.calories,'calories'),protein:number(x.protein,'protein'),carbs:number(x.carbs,'carbs'),fat:number(x.fat,'fat')});
+    else if(x.type==='meal') db.meals.push({date,name:String(x.name||'Meal'),calories:number(x.calories,'calories'),protein:number(x.protein,'protein'),carbs:number(x.carbs,'carbs'),fat:number(x.fat,'fat')});
     else if(x.type==='weight') {const r={date,weight:number(x.weight,'weight',1,500)};for(const k of ['bodyFat','leanMass']) if(x[k]!=null&&x[k]!=='') r[k]=number(x[k],k,0,k==='bodyFat'?100:500);db.weights.push(r);}
     else if(x.type==='workout') db.workouts.push({date,name:String(x.name||'Workout')});
     else if(x.type==='task') {const c=course(x.course);if(!String(x.name||'').trim())throw Error('Task name required');const due=x.due||'';if(due&&!/^\d{4}-\d{2}-\d{2}$/.test(due))throw Error('Due date must be YYYY-MM-DD');c.tasks.push({id:uid(),name:String(x.name),due,done:false});}
@@ -128,13 +111,13 @@ db.meals.push({date,name:String(x.name||'Meal'),calories:number(x.calories,'calo
       header(w,'UP NEXT','');const next=upcoming();for(const t of next.slice(0,3))pair(w,t.name,(t.due?t.due.slice(5):'—')+' / '+t.course.id,10);if(!next.length)text(w,'No upcoming assignments',11,silver);
       w.addSpacer();header(w,'GPA '+Number(db.academic.gpa).toFixed(3),syncFailed?'CANVAS OFFLINE':cache.updated?'CANVAS '+new Date(cache.updated).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'NOT SYNCED');
     }else if(mode==='performance'){
-      const list=db.weights.slice().sort((a,b)=>a.date.localeCompare(b.date));const latest=list[list.length-1];const monday=new Date();monday.setDate(monday.getDate()-(monday.getDay()+6)%7);const dates=Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(d.getDate()+i);return day(d);});const sessions=db.workouts.filter(x=>dates.includes(x.date));
+      const list=db.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)||String(a.measurementDate||'').localeCompare(String(b.measurementDate||'')));const latest=list[list.length-1];const monday=new Date();monday.setDate(monday.getDate()-(monday.getDay()+6)%7);const dates=Array.from({length:7},(_,i)=>{const d=new Date(monday);d.setDate(d.getDate()+i);return day(d);});const sessions=db.workouts.filter(x=>dates.includes(x.date));
       header(w,'03 / PROJECT 66','PERFORMANCE');text(w,latest?Number(latest.weight).toFixed(1)+' kg':'— kg',30,white,true);text(w,'TARGET '+g.weight+' KG'+(latest?' / '+Math.max(0,latest.weight-g.weight).toFixed(1)+' kg to go':''),10,green,true);
       if(family==='large'){w.addSpacer(6);text(w,'WEIGHT HISTORY / LAST 30 ENTRIES',9,silver,true);trend(w,list.slice(-30),width,64);if(list.length<2)text(w,'Log two weigh-ins to see a trend',10,silver);w.addSpacer(5);pair(w,'Fat mass',latest&&latest.bodyFat!=null?(latest.weight*latest.bodyFat/100).toFixed(1)+' kg':'—');pair(w,'Lean mass',latest&&latest.leanMass!=null?Number(latest.leanMass).toFixed(1)+' kg':'—');pair(w,'Body fat',latest&&latest.bodyFat!=null?latest.bodyFat+'%':'—');w.addSpacer(5);}
       header(w,'WEEKLY TRAINING',sessions.length+' / '+g.workouts);bar(w,sessions.length/g.workouts,width);const row=w.addStack();row.layoutHorizontally();for(let i=0;i<7;i++){const col=row.addStack();col.layoutVertically();col.centerAlignContent();text(col,'MTWTFSS'[i],9,silver,true);text(col,sessions.some(x=>x.date===dates[i])?'●':'○',15,sessions.some(x=>x.date===dates[i])?green:silver);if(i<6)row.addSpacer();}w.addSpacer();if(family==='large')text(w,'DISCIPLINE OVER MOTIVATION.',9,silver,true);
     } else if(mode==='physique') {
       text(w,'02 / PHYSIQUE',10,silver,true);w.addSpacer();
-      const list=db.weights.slice().sort((a,b)=>a.date.localeCompare(b.date));const x=list[list.length-1];
+      const list=db.weights.slice().sort((a,b)=>a.date.localeCompare(b.date)||String(a.measurementDate||'').localeCompare(String(b.measurementDate||'')));const x=list[list.length-1];
       text(w,x?Number(x.weight).toFixed(1)+' kg':'— kg',27,white,true);text(w,'Goal / '+g.weight+' kg',11,silver);
       if(x){const start=list[0].weight;bar(w,start>g.weight?(start-x.weight)/(start-g.weight):0,width);text(w,x.bodyFat!=null?x.bodyFat+'% fat':Math.max(0,x.weight-g.weight).toFixed(1)+' kg to goal',11,green);if(x.leanMass!=null)text(w,x.leanMass+' kg lean',10,silver);}
       else text(w,'Tap to log weight',11,green);w.addSpacer();
