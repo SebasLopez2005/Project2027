@@ -1,4 +1,5 @@
-// Project 2027 v5 — nutrition, academics, performance, physique, training
+
+// Project 2027 v6 — Health nutrition sync (phase 1) / v5 — nutrition, academics, performance, physique, training
 async function main() {
   const fm = FileManager.local();
   const path = fm.joinPath(fm.documentsDirectory(), 'project2027-data.json');
@@ -55,7 +56,8 @@ async function main() {
     if(!x || typeof x!=='object') throw new Error('Expected a JSON entry');
     const date=x.date||day();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Date must be YYYY-MM-DD');
-    if(x.type==='meal') db.meals.push({date,name:String(x.name||'Meal'),calories:number(x.calories,'calories'),protein:number(x.protein,'protein'),carbs:number(x.carbs,'carbs'),fat:number(x.fat,'fat')});
+    if(x.type==='healthNutrition') {const r={};for(const k of ['calories','protein','carbs','fat'])r[k]=number(x[k],k);db.healthNutrition=db.healthNutrition||{};db.healthNutrition[date]={...r,updated:Date.now()};}
+    else if(x.type==='meal') db.meals.push({date,name:String(x.name||'Meal'),calories:number(x.calories,'calories'),protein:number(x.protein,'protein'),carbs:number(x.carbs,'carbs'),fat:number(x.fat,'fat')});
     else if(x.type==='weight') {const r={date,weight:number(x.weight,'weight',1,500)};for(const k of ['bodyFat','leanMass']) if(x[k]!=null&&x[k]!=='') r[k]=number(x[k],k,0,k==='bodyFat'?100:500);db.weights.push(r);}
     else if(x.type==='workout') db.workouts.push({date,name:String(x.name||'Workout')});
     else if(x.type==='task') {const c=course(x.course);if(!String(x.name||'').trim())throw Error('Task name required');const due=x.due||'';if(due&&!/^\d{4}-\d{2}-\d{2}$/.test(due))throw Error('Due date must be YYYY-MM-DD');c.tasks.push({id:uid(),name:String(x.name),due,done:false});}
@@ -66,7 +68,7 @@ async function main() {
     else throw new Error('Unknown entry type: '+x.type);
   }
   function commit(x){const before=JSON.stringify(db);try{insert(x);save();}catch(e){db=JSON.parse(before);throw e;}}
-  const white='#EEEEEE',silver='#AAAAAA',green='#39FF14',gray='#282828';
+  const white='#EEEEEE',silver='#AAAAAA',green='#EEEEEE',gray='#282828';
   function text(parent,str,size,color=white,bold=false){const t=parent.addText(String(str));t.font=bold?Font.boldSystemFont(size):Font.systemFont(size);t.textColor=new Color(color);t.lineLimit=1;t.minimumScaleFactor=0.5;return t;}
   function bar(parent,p,width){const c=new DrawContext();c.size=new Size(width,5);c.opaque=false;c.respectScreenScale=true;c.setFillColor(new Color(gray));c.fillRect(new Rect(0,0,width,5));c.setFillColor(new Color(green));c.fillRect(new Rect(0,0,width*Math.max(0,Math.min(1,p)),5));const im=parent.addImage(c.getImage());im.imageSize=new Size(width,5);}
   const timetable=[{d:1,t:'14:00',end:'15:20',n:'Cybersecurity'},{d:2,t:'09:30',end:'10:50',n:'Databases'},{d:2,t:'11:40',end:'13:00',n:'Capstone'},{d:2,t:'14:00',end:'15:20',n:'Operating Systems'},{d:3,t:'14:00',end:'15:20',n:'Cybersecurity'},{d:4,t:'09:30',end:'10:50',n:'Databases'},{d:5,t:'11:40',end:'13:00',n:'Capstone'},{d:5,t:'14:00',end:'15:20',n:'Operating Systems'}];
@@ -77,11 +79,11 @@ async function main() {
     const w=new ListWidget();w.backgroundColor=new Color('#090909');w.setPadding(13,14,13,14);w.spacing=3;w.refreshAfterDate=new Date(Date.now()+15*60*1000);
     const width=family==='small'?100:260;const g=db.goals;
     if(mode==='nutrition'){
-      const meals=db.meals.filter(x=>x.date===day());const sum=k=>meals.reduce((a,x)=>a+Number(x[k]||0),0);
-      header(w,'02 / NUTRITION',meals.length+' MEALS');w.addSpacer(3);
+      const meals=db.meals.filter(x=>x.date===day());const synced=(db.healthNutrition||{})[day()];const sum=k=>synced?Number(synced[k]):meals.reduce((a,x)=>a+Number(x[k]||0),0);
+      header(w,'02 / NUTRITION',synced?'HEALTH SYNC':meals.length+' MEALS');w.addSpacer(3);
       const r=w.addStack();r.layoutHorizontally();r.bottomAlignContent();text(r,String(Math.round(sum('calories'))),28,white,true);r.addSpacer(5);text(r,'/ '+g.calories+' kcal',12,silver);r.addSpacer();text(r,Math.round(sum('calories')/g.calories*100)+'%',12,green,true);
       bar(w,sum('calories')/g.calories,width);w.addSpacer(5);
-      const macros=w.addStack();macros.layoutHorizontally();for(const [k,label] of [['protein','PROTEIN'],['carbs','CARBS'],['fat','FATS']]){const col=macros.addStack();col.layoutVertically();col.spacing=3;text(col,label,9,silver,true);text(col,Math.round(sum(k))+'/'+g[k]+'g',13,white,true);bar(col,sum(k)/g[k],76);if(k!=='fat')macros.addSpacer();}w.addSpacer();
+      const macros=w.addStack();macros.layoutHorizontally();for(const [k,label] of [['protein','PROTEIN'],['carbs','CARBS'],['fat','FATS']]){const col=macros.addStack();col.layoutVertically();col.spacing=3;text(col,label,9,silver,true);text(col,Math.round(sum(k))+'/'+g[k]+'g',13,white,true);bar(col,sum(k)/g[k],76);if(k!=='fat')macros.addSpacer();}w.addSpacer();if(synced)text(w,'HEALTH '+new Date(synced.updated).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}),9,silver);
     }else if(mode==='schedule'){
       const now=new Date(),today=now.getDay();const rows=timetable.filter(x=>x.d===today);header(w,'00 / TIMETABLE','SPRING 27');text(w,['Sunday','Monday','Tuesday','Wednesday','Thursday','Friday','Saturday'][today],23,white,true);w.addSpacer(3);
       if(rows.length)for(const c of rows)pair(w,c.n,c.t+'–'+c.end,12);else text(w,'No regular classes today',12,silver);w.addSpacer();text(w,'Weekly timetable · excludes holidays / changes',9,silver);
