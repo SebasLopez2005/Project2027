@@ -63,7 +63,36 @@ async function main() {
     const date=x.date||day();
     if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) throw new Error('Date must be YYYY-MM-DD');
     if(x.type==='healthNutrition') {const r={};for(const k of ['calories','protein','carbs','fat'])r[k]=number(x[k],k);db.healthNutrition=db.healthNutrition||{};db.healthNutrition[date]={...r,updated:Date.now()};}
-    else if(x.type==='meal') db.meals.push({date,name:String(x.name||'Meal'),calories:number(x.calories,'calories'),protein:number(x.protein,'protein'),carbs:number(x.carbs,'carbs'),fat:number(x.fat,'fat')});
+    else if(x.type==='meal') 
+    else if(x.type==='healthBody') {
+      const measured = new Date(x.measurementDate);
+      if (!Number.isFinite(measured.getTime()))
+        throw Error('Invalid measurement date');
+
+      const timestamp = measured.toISOString();
+      const r = {
+        date: day(measured),
+        measurementDate: timestamp,
+        source: 'Apple Health',
+        weight: number(x.weight, 'weight', 1, 500)
+      };
+
+      if (x.bodyFat != null && x.bodyFat !== '')
+        r.bodyFat = number(x.bodyFat, 'bodyFat', 0, 100);
+
+      if (x.leanMass != null && x.leanMass !== '')
+        r.leanMass = number(x.leanMass, 'leanMass', 0, 500);
+
+      const i = db.weights.findIndex(
+        w => w.measurementDate === timestamp
+      );
+
+      if (i >= 0)
+        db.weights[i] = {...db.weights[i], ...r};
+      else
+        db.weights.push(r);
+    }
+db.meals.push({date,name:String(x.name||'Meal'),calories:number(x.calories,'calories'),protein:number(x.protein,'protein'),carbs:number(x.carbs,'carbs'),fat:number(x.fat,'fat')});
     else if(x.type==='weight') {const r={date,weight:number(x.weight,'weight',1,500)};for(const k of ['bodyFat','leanMass']) if(x[k]!=null&&x[k]!=='') r[k]=number(x[k],k,0,k==='bodyFat'?100:500);db.weights.push(r);}
     else if(x.type==='workout') db.workouts.push({date,name:String(x.name||'Workout')});
     else if(x.type==='task') {const c=course(x.course);if(!String(x.name||'').trim())throw Error('Task name required');const due=x.due||'';if(due&&!/^\d{4}-\d{2}-\d{2}$/.test(due))throw Error('Due date must be YYYY-MM-DD');c.tasks.push({id:uid(),name:String(x.name),due,done:false});}
