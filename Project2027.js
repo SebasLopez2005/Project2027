@@ -1,5 +1,4 @@
-
-// Project 2027 v6 — Health nutrition sync (phase 1) / v5 — nutrition, academics, performance, physique, training
+// Project 2027 v6.1 — Health nutrition sync (phase 1) / v5 — nutrition, academics, performance, physique, training
 async function main() {
   const fm = FileManager.local();
   const path = fm.joinPath(fm.documentsDirectory(), 'project2027-data.json');
@@ -49,7 +48,14 @@ async function main() {
   function canvasTasks(id){return cache.events.filter(t=>t.course.id===id).map(t=>({...t,done:!!db.canvasDone[t.id]}));}
   async function canvasMenu(){const n=await choose('Canvas calendar',['Set / replace private feed','Refresh now','View synced deadlines','Disconnect']);if(n===0){const v=await fields('Canvas calendar',['Paste private ICS URL'],[]);if(!v)return;const url=v[0].trim().replace(/^webcal:/i,'https:');if(!/^https:\/\/texastech\.instructure\.com\/feeds\/calendars\/[^/?#]+\.ics$/i.test(url))throw Error('Expected TTU Canvas calendar feed URL');Keychain.set(canvasKey,url);cache={events:[],updated:0};fm.writeString(cachePath,JSON.stringify(cache));await syncCanvas(true);await message('Canvas',syncFailed?'Sync failed. Check the feed URL.':cache.events.length+' matching events synced.');}if(n===1){if(!Keychain.contains(canvasKey)){await message('Canvas','Set feed first');return;}await syncCanvas(true);await message('Canvas',syncFailed?'Refresh failed; cached data retained.':cache.events.length+' matching events synced.');}if(n===2){const events=cache.events.slice().sort((a,b)=>a.due.localeCompare(b.due));const j=await choose('Canvas deadlines',events.map(t=>(db.canvasDone[t.id]?'✓ ':'○ ')+t.due+' '+t.name));if(j>=0){db.canvasDone[events[j].id]=!db.canvasDone[events[j].id];save();}}if(n===3){if(Keychain.contains(canvasKey))Keychain.remove(canvasKey);cache={events:[],updated:0};if(fm.fileExists(cachePath))fm.remove(cachePath);}}
 
-  function number(v,k,min=0,max=100000) { if(v==null || String(v).trim()==='') throw new Error('Missing '+k); const n=Number(v); if(!Number.isFinite(n)||n<min||n>max) throw new Error('Invalid '+k); return n; }
+  function number(v,k,min=0,max=100000) {
+    if(v==null || (typeof v==='string' && !v.trim())) throw new Error('Missing '+k);
+    // Accept plain decimal strings in either regional format, not grouping or units.
+    const text=typeof v==='string'?v.trim():null;
+    const n=typeof v==='number'?v:(text!==null && /^[+-]?\d+(?:[.,]\d+)?$/.test(text)?Number(text.replace(',','.')):NaN);
+    if(!Number.isFinite(n)||n<min||n>max) throw new Error('Invalid '+k);
+    return n;
+  }
   function insert(x) {
     if(typeof x==='string') x=JSON.parse(x);
     if(Array.isArray(x)){x.forEach(insert);return;}
