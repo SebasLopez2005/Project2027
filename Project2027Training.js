@@ -224,7 +224,12 @@ function text(parent, str, size, color = white, bold = false) {
 }
 function header(w, left, right) { const r = w.addStack(); r.layoutHorizontally(); text(r, left, 10, silver, true); r.addSpacer(); if (right) text(r, right, 10, white, true); }
 function canvas(width, height) { const c = new DrawContext(); c.size = new Size(width, height); c.opaque = false; c.respectScreenScale = true; return c; }
-function image(parent, c, width, height) { const im = parent.addImage(c.getImage()); im.imageSize = new Size(width, height); return im; }
+// getImage() returns null for a canvas with nothing drawn on it; a blank spacer keeps the layout instead of crashing.
+function image(parent, c, width, height) {
+  const img = c.getImage();
+  if (!img) { const s = parent.addStack(); s.size = new Size(width, height); return s; }
+  const im = parent.addImage(img); im.imageSize = new Size(width, height); return im;
+}
 
 // Figures are drawn in a 60 × 130 box per side and scaled. [kind, x, y, w, h, radius, slug?]
 const FRONT = [
@@ -276,6 +281,7 @@ function sparkline(points, width, height) {
   const c = canvas(width, height);
   if (points.length < 2) {
     if (points.length === 1) { c.setFillColor(new Color(silver)); c.fillEllipse(new Rect(width / 2 - 1.5, height / 2 - 1.5, 3, 3)); }
+    else { c.setFillColor(new Color(dim)); c.fillRect(new Rect(width / 2 - 4, height / 2 - 0.5, 8, 1)); } // no history yet
     return c;
   }
   const lo = Math.min(...points), hi = Math.max(...points), range = hi - lo || 1;
