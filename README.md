@@ -13,11 +13,16 @@ Personal Dashboards
 A large widget (medium and small also work) that reads the gym app's synced data:
 
 - today's planned routine, or the workout in progress, or a done/rest-day state;
-- a front/back muscle map of the muscles today's lifts target (white = main, gray = secondary);
+- the gym app's own front/back anatomical figure with today's muscles (white = main,
+  gray = secondary). It comes from react-native-body-highlighter (MIT, © 2022 ELABBASSI Hicham);
+  `node tools/body-paths.mjs <path to that package>` regenerates the embedded `BODY_PATHS`;
 - each exercise with its target, the previous session's sets (weight × reps), a progression
   sparkline over the last six sessions and the change since last time (e1RM for weighted lifts);
 - this week's working sets per muscle group, and sessions this week against Project 2027's
   `workouts` goal;
+- on the extra-large (taller) widget, also: the week's plan Monday → Sunday with done marks,
+  progression of your most-logged lifts (best set and e1RM trend) and your last three sessions;
+- loads show in the unit the routine was programmed in (lb or kg);
 - tapping the widget opens `fitnesslog://start/today`, which starts today's routine in the app
   (or resumes an unfinished workout).
 
